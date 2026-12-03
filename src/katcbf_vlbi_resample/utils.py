@@ -135,3 +135,14 @@ def fraction_to_time_delta(secs: Fraction, scale: str = "tai") -> TimeDelta:
     # convert them separately to float.
     days_int = round(days)
     return TimeDelta(days_int, float(days - days_int), format="jd", scale=scale)
+
+
+# divup and roundup are taken from katsdpsigproc.accel to avoid a new dependency
+def divup(x: int, y: int) -> int:
+    """Divide x by y and round the result upwards."""
+    return (x + y - 1) // y
+
+
+def roundup(x: int, y: int) -> int:
+    """Round x up to the next multiple of y."""
+    return divup(x, y) * y

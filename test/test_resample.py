@@ -24,7 +24,7 @@ from astropy.time import Time
 
 from katcbf_vlbi_resample.parameters import ResampleParameters
 from katcbf_vlbi_resample.resample import IFFT, ClipTime, Resample
-from katcbf_vlbi_resample.utils import concat_time
+from katcbf_vlbi_resample.utils import concat_time, divup, roundup
 
 from . import SimpleStream, complex_random
 
@@ -221,10 +221,10 @@ class TestResample:
         assert orig_out.attrs["time_bias"] == reference_out.attrs["time_bias"]
         assert orig_out.sizes["time"] == reference_out.sizes["time"]
 
-        n, d = orig_resample._ratio.as_integer_ratio()
+        n, d = orig_resample.ratio.as_integer_ratio()
         # Polyphase upfirdn pads the FIR to a multiple of `n`, so use its
         # effective length when finding the last output touched by the NaN.
-        padded_fir_taps = ((resample_params.fir_taps + n - 1) // n) * n
+        padded_fir_taps = roundup(resample_params.fir_taps, n)
 
         # :func:`katcbf_vlbi_resample.utils.time_align` removes this many leading
         # samples to align it in time; the NaNs' index shifts by the same amount.
@@ -235,14 +235,15 @@ class TestResample:
         # For an input at index q, upfirdn output k uses it when the FIR tap
         # index k*d - q*n is in [0, padded_fir_taps). These are the first
         # affected output and the exclusive end of the affected interval.
-        fir_start = (missing_start * n + d - 1) // d
-        fir_stop = ((missing_stop - 1) * n + padded_fir_taps - 1) // d + 1
+        fir_start = divup(missing_start * n, d)
+        fir_stop = divup((missing_stop - 1) * n + padded_fir_taps, d)
 
         # Each valid Hilbert output uses hilbert_taps consecutive FIR outputs.
         # Thus a NaN at FIR index k affects windows starting at k - (H - 1) through
         # k. Then remove the startup outputs that Resample discards on the left.
-        expected_start = fir_start - (resample_params.hilbert_taps - 1) - orig_resample._fir_discard_left
-        expected_stop = fir_stop - orig_resample._fir_discard_left
+        fir_discard_left = divup(resample_params.fir_taps - n, d)
+        expected_start = fir_start - (resample_params.hilbert_taps - 1) - fir_discard_left
+        expected_stop = fir_stop - fir_discard_left
 
         expected_nan = xp.zeros(orig_out.sizes["time"], dtype=bool)
         expected_nan[expected_start:expected_stop] = True

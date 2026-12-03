@@ -29,7 +29,7 @@ from astropy.time import Time, TimeDelta
 from . import xrsig
 from .parameters import ResampleParameters
 from .stream import ChunkwiseStream, Stream
-from .utils import as_cupy, concat_time, isel_time, time_align
+from .utils import as_cupy, concat_time, divup, isel_time, time_align
 
 logger = logging.getLogger(__name__)
 
@@ -209,7 +209,7 @@ def _split_sidebands(data: xr.DataArray, coeff: xr.DataArray) -> xr.DataArray:
     imag = data.imag
     xp = cp.get_array_module(imag.data)
     missing = xp.isnan(imag.data)
-    if bool(missing.any()):
+    if missing.any():
         # FFT convolution spreads NaNs across the whole output. Zero-fill them
         # for the convolution, then propagate the mask over the filter width.
         imag = imag.copy(data=xp.where(missing, 0, imag.data))
@@ -217,7 +217,7 @@ def _split_sidebands(data: xr.DataArray, coeff: xr.DataArray) -> xr.DataArray:
         missing_data = imag.copy(data=missing.astype(xp.float32))
         # An all-ones kernel counts missing inputs in each Hilbert window.
         # Any nonzero count means that output depends on at least one NaN.
-        support = coeff.copy(data=xp.ones_like(coeff.data, dtype=xp.float32))
+        support = xr.ones_like(coeff, dtype=xp.float32)
         missing_h = xrsig.convolve1d(missing_data, support, dim="time", mode="valid")
         # NOTE: Each window count is zero or at least one, so 0.5 separates
         # unaffected outputs from affected ones, regardless of the method used
@@ -305,14 +305,14 @@ class Resample:
         input_bandwidth = 1 / input_data.time_scale
         if input_bandwidth < output_bandwidth:
             raise ValueError("Cannot produce more output bandwidth than input")
-        self._ratio = Fraction(output_bandwidth) / Fraction(input_bandwidth)
-        n, d = self._ratio.as_integer_ratio()
-        self._fir = _fir_coeff_win(resample_params.fir_taps, resample_params.passband, self._ratio)
+        self.ratio = Fraction(output_bandwidth) / Fraction(input_bandwidth)
+        n, d = self.ratio.as_integer_ratio()
+        self._fir = _fir_coeff_win(resample_params.fir_taps, resample_params.passband, self.ratio)
         # upfirdn does a full convolution, so we need to trim the result to get
         # only valid samples (e.g. see np.convolve). If we discard x output
         # samples, then the filter overhangs by taps - 1 - x*d, and this must
         # be strictly less than n.
-        self._fir_discard_left = (resample_params.fir_taps - 1 - n) // d + 1
+        self._fir_discard_left = divup(resample_params.fir_taps - n, d)
         # We need the time_bias calculation in _upfirdn to produce an integer
         # output. That happens when t * n - fir_taps // 2 is divisible by d.
         self._time_bias_mod = resample_params.fir_taps // 2 * pow(n, -1, mod=d) % d
@@ -321,7 +321,7 @@ class Resample:
         self._input_it = aiter(input_data)
         self._in_time_scale = input_data.time_scale
         self.time_base = input_data.time_base
-        self.time_scale = input_data.time_scale / self._ratio
+        self.time_scale = input_data.time_scale / self.ratio
         self.channels = input_data.channels
         self.is_cupy = input_data.is_cupy
         if input_data.is_cupy:
@@ -331,10 +331,12 @@ class Resample:
 
     async def __aiter__(self) -> AsyncIterator[xr.DataArray]:
         buffer = None
-        n, d = self._ratio.as_integer_ratio()
+        n, d = self.ratio.as_integer_ratio()
         async for input_chunk in self._input_it:
             # TODO: Avoid filling arbitrarily large gaps with NaNs
             if buffer is None:
+                # TODO: could instead pad on the left, then discard invalid
+                # samples, which would avoid discarding good data.
                 buffer = time_align(input_chunk, d, self._time_bias_mod)
                 if buffer is None:
                     continue  # We've trimmed the entire input chunk
@@ -349,8 +351,7 @@ class Resample:
                 elif gap > 0:
                     logger.debug(f"Input chunk has a gap of {gap} samples from buffered data")
                     # NOTE: The gap could be larger than one `input_chunk`
-                    buffer_sizes = dict(buffer.sizes)
-                    buffer_sizes["time"] = gap
+                    buffer_sizes = {**buffer.sizes, "time": gap}
                     xp = cp.get_array_module(buffer.data)
                     filler = xr.DataArray(
                         xp.full(tuple(buffer_sizes.values()), fill_value=xp.nan, dtype=buffer.dtype),
@@ -385,11 +386,11 @@ class Resample:
                     mixed.attrs = buffer.attrs
                 else:
                     mixed = buffer
-                convolved = _upfirdn(self._fir, mixed, self._ratio)
+                convolved = _upfirdn(self._fir, mixed, self.ratio)
                 convolved = _split_sidebands(convolved, self._hilbert)
                 convolved = isel_time(convolved, np.s_[self._fir_discard_left : stop])
                 yield convolved
                 # Number of input samples to advance
-                assert (convolved.sizes["time"] / self._ratio).denominator == 1
-                used = int(convolved.sizes["time"] / self._ratio)
+                assert (convolved.sizes["time"] / self.ratio).denominator == 1
+                used = int(convolved.sizes["time"] / self.ratio)
                 buffer = isel_time(buffer, np.s_[used:])
