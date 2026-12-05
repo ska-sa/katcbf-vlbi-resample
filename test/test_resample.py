@@ -245,18 +245,19 @@ class TestResample:
         missing_start = chunk_size - align_trim
         missing_stop = 2 * chunk_size - align_trim
 
-        # For an input at index q, upfirdn output k uses it when the FIR tap
-        # index k*d - q*n is in [0, padded_fir_taps). These are the first
-        # affected output and the exclusive end of the affected interval.
-        fir_start = divup(missing_start * n, d)
-        fir_stop = divup((missing_stop - 1) * n + padded_fir_taps, d)
+        # For an input at index i, upfirdn's full convolution output k uses it
+        # when the FIR tap index k*d - i*n is in [0, padded_fir_taps). Subtract
+        # `fir_discard_left` to convert from full-convolution indices into the
+        # logical valid FIR output indices.
+        fir_discard_left = divup(resample_params.fir_taps - n, d)
+        fir_start = divup(missing_start * n, d) - fir_discard_left
+        fir_stop = divup((missing_stop - 1) * n + padded_fir_taps, d) - fir_discard_left
 
         # Each valid Hilbert output uses hilbert_taps consecutive FIR outputs.
-        # Thus a NaN at FIR index k affects windows starting at k - (H - 1) through
-        # k. Then remove the startup outputs that Resample discards on the left.
-        fir_discard_left = divup(resample_params.fir_taps - n, d)
-        expected_start = fir_start - (resample_params.hilbert_taps - 1) - fir_discard_left
-        expected_stop = fir_stop - fir_discard_left
+        # Affected FIR outputs [fir_start, fir_stop) therefore contaminate Hilbert
+        # outputs from fir_start - (hilbert_taps - 1) through fir_stop - 1 (inclusive).
+        expected_start = fir_start - (resample_params.hilbert_taps - 1)
+        expected_stop = fir_stop
 
         expected_nan = xp.zeros(orig_out.sizes["time"], dtype=bool)
         expected_nan[expected_start:expected_stop] = True
