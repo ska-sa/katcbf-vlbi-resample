@@ -207,18 +207,19 @@ def _split_sidebands(data: xr.DataArray, coeff: xr.DataArray) -> xr.DataArray:
         `lsb` and `usb`.
     """
     imag = data.imag
-    xp = cp.get_array_module(imag.data)
-    missing = xp.isnan(imag.data)
-    if missing.any():
+    missing = imag.isnull()
+    # NOTE: Evaluating missing.any() directly in a boolean context triggers
+    # an implicit conversion to NumPy, which fails for CuPy-backed arrays.
+    # Use .item() to explicitly copy this value to a Python scalar.
+    if missing.any().item():
         # FFT convolution spreads NaNs across the whole output. Zero-fill them
         # for the convolution, then propagate the mask over the filter width.
-        imag = imag.copy(data=xp.where(missing, 0, imag.data))
+        imag = xr.where(missing, 0, imag)
         h = xrsig.convolve1d(imag, coeff, dim="time", mode="valid")
-        missing_data = imag.copy(data=missing.astype(xp.float32))
         # An all-ones kernel counts missing inputs in each Hilbert window.
         # Any nonzero count means that output depends on at least one NaN.
-        support = xr.ones_like(coeff, dtype=xp.float32)
-        missing_h = xrsig.convolve1d(missing_data, support, dim="time", mode="valid")
+        support = xr.ones_like(coeff, dtype=np.float32)
+        missing_h = xrsig.convolve1d(missing.astype(np.float32), support, dim="time", mode="valid")
         # NOTE: Each window count is zero or at least one, so 0.5 separates
         # unaffected outputs from affected ones, regardless of the method used
         # by convolve1d.
