@@ -23,13 +23,56 @@ import xarray as xr
 from astropy.time import Time
 
 from katcbf_vlbi_resample.parameters import ResampleParameters
-from katcbf_vlbi_resample.resample import IFFT, ClipTime, Resample
+from katcbf_vlbi_resample.resample import IFFT, ClipTime, Resample, _smear_missing_data
 from katcbf_vlbi_resample.utils import concat_time, divup, roundup
 
 from . import SimpleStream, complex_random
 
 TIME_SIZE = 54321
 TIME_BIAS = 12345
+
+
+def test_smear_missing_data(xp) -> None:
+    """Verify that each output is marked if its time window contains missing input."""
+    missing = xr.DataArray(
+        xp.array(
+            [
+                [True, False],
+                [False, False],
+                [False, False],
+                [False, True],
+                [False, False],
+                [True, False],
+            ]
+        ),
+        # Make `time` the first axis to verify _smear_missing_data does not
+        # assume `time` is the last axis.
+        dims=("time", "pol"),
+    )
+
+    # NOTE: `filter_width` is chosen to ensure a gap of unaffected data between
+    # two missing input values.
+    actual = _smear_missing_data(missing, filter_width=3)
+
+    expected = xr.DataArray(
+        xp.array(
+            [
+                [True, False],
+                [False, True],
+                [False, True],
+                [True, True],
+            ]
+        ),
+        dims=missing.dims,
+    )
+    xr.testing.assert_equal(actual, expected)
+
+
+def test_smear_missing_data_invalid_width(xp) -> None:
+    """Verify that non-positive filter widths raise ValueError."""
+    missing = xr.DataArray(xp.zeros(5, dtype=bool), dims=("time",))
+    with pytest.raises(ValueError):
+        _smear_missing_data(missing, 0)
 
 
 class TestClipTime:

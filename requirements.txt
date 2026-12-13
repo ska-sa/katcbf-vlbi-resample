@@ -26,7 +26,7 @@ coverage==7.14.0
     # via pytest-cov
 cuda-pathfinder==1.5.5
     # via cupy-cuda13x
-cupy-cuda13x==14.1.1
+cupy-cuda13x==14.2.0
     # via katcbf-vlbi-resample (pyproject.toml)
 distlib==0.4.0
     # via virtualenv

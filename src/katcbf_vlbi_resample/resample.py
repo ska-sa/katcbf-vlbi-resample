@@ -186,6 +186,32 @@ def _hilbert_coeff_win(N: int, window: str = "hamming") -> xr.DataArray:
     return xr.DataArray(hd * win_coeff, dims=("time",)).astype(np.float32)
 
 
+def _smear_missing_data(missing: xr.DataArray, filter_width: int) -> xr.DataArray:
+    """Return a mask of outputs whose filter window overlaps missing input."""
+    if filter_width < 1:
+        raise ValueError("filter_width must be at least 1")
+    xp = cp.get_array_module(missing.data)
+    axis = missing.get_axis_num("time")
+    missing_cumsum = xp.cumulative_sum(
+        missing.data,
+        axis=axis,
+        dtype=xp.uint16,  # This should be sufficient for any reasonable filter width
+        include_initial=True,
+    )
+
+    # NOTE: We cannot assume axis ordering or number of dimensions.
+    # Explicitly slice along to the time axis of `missing_cumsum`.
+    window_start: list[slice] = [np.s_[:]] * missing.ndim
+    window_end: list[slice] = [np.s_[:]] * missing.ndim
+
+    window_start[axis] = np.s_[filter_width:]
+    window_end[axis] = np.s_[:-filter_width]
+
+    missing_h = missing_cumsum[tuple(window_start)] != missing_cumsum[tuple(window_end)]
+
+    return xr.DataArray(missing_h, dims=missing.dims)
+
+
 def _split_sidebands(data: xr.DataArray, coeff: xr.DataArray) -> xr.DataArray:
     """Split a complex signal into lower and upper sidebands.
 
@@ -216,14 +242,7 @@ def _split_sidebands(data: xr.DataArray, coeff: xr.DataArray) -> xr.DataArray:
         # for the convolution, then propagate the mask over the filter width.
         imag = xr.where(missing, 0, imag)
         h = xrsig.convolve1d(imag, coeff, dim="time", mode="valid")
-        # An all-ones kernel counts missing inputs in each Hilbert window.
-        # Any nonzero count means that output depends on at least one NaN.
-        support = xr.ones_like(coeff, dtype=np.float32)
-        missing_h = xrsig.convolve1d(missing.astype(np.float32), support, dim="time", mode="valid")
-        # NOTE: Each window count is zero or at least one, so 0.5 separates
-        # unaffected outputs from affected ones, regardless of the method used
-        # by convolve1d.
-        h = h.where(missing_h < 0.5)
+        h = h.where(~_smear_missing_data(missing, coeff.sizes["time"]))
     else:
         h = xrsig.convolve1d(imag, coeff, dim="time", mode="valid")
     # Trim the edges of 'data' to make it match up with h
