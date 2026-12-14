@@ -256,20 +256,18 @@ class TestResample:
             coords={"pol": ["h", "v"]},
             attrs={"time_bias": TIME_BIAS},
         )
-        # NOTE: `TIME_SIZE` does not need to be a multiple of 3. This is done for ease of
-        # calculation (and understanding) to explicitly process three chunks.
-        # :class:`.Resample` can handle chunks with aribtrary sizes.
-        chunk_size = TIME_SIZE // 3
-        chunk_sizes = [chunk_size, chunk_size, TIME_SIZE - 2 * chunk_size]
 
-        orig_stream = SimpleStream.factory(time_base, time_scale, data, chunk_sizes)
+        assert TIME_SIZE % 3 == 0, "TIME_SIZE must be divisible by 3 for this test"
+        chunk_size = TIME_SIZE // 3
+
+        orig_stream = SimpleStream.factory(time_base, time_scale, data, chunk_size)
         chunks = list(orig_stream.chunks)
         # NOTE: `orig_stream` explicitly processes with its middle chunk missing.
         # `reference_stream` processes with all chunks present and is altered afterwards.
         # This is to test the calculation of affected outputs when a chunk is missing.
         orig_stream.chunks = [chunks[0], chunks[2]]
 
-        reference_stream = SimpleStream.factory(time_base, time_scale, data, chunk_sizes)
+        reference_stream = SimpleStream.factory(time_base, time_scale, data, chunk_size)
         orig_resample = Resample(output_bandwidth, mixer_frequency, resample_params, orig_stream)
         reference_resample = Resample(output_bandwidth, mixer_frequency, resample_params, reference_stream)
         orig_out = concat_time([chunk async for chunk in orig_resample])
