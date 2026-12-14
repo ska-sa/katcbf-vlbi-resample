@@ -68,11 +68,12 @@ def test_smear_missing_data(xp) -> None:
     xr.testing.assert_equal(actual, expected)
 
 
-def test_smear_missing_data_invalid_width(xp) -> None:
-    """Verify that non-positive filter widths raise ValueError."""
+@pytest.mark.parametrize("filter_width", [-1, 0, 65536])
+def test_smear_missing_data_invalid_width(xp, filter_width: int) -> None:
+    """Verify that invalid filter widths raise ValueError."""
     missing = xr.DataArray(xp.zeros(5, dtype=bool), dims=("time",))
     with pytest.raises(ValueError):
-        _smear_missing_data(missing, 0)
+        _smear_missing_data(missing, filter_width=filter_width)
 
 
 class TestClipTime:

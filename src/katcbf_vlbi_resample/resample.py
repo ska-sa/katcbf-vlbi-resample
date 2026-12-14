@@ -188,8 +188,8 @@ def _hilbert_coeff_win(N: int, window: str = "hamming") -> xr.DataArray:
 
 def _smear_missing_data(missing: xr.DataArray, filter_width: int) -> xr.DataArray:
     """Return a mask of outputs whose filter window overlaps missing input."""
-    if filter_width < 1:
-        raise ValueError("filter_width must be at least 1")
+    if not 1 <= filter_width < 2**16:
+        raise ValueError("filter_width must be between 1 and 65535 inclusive")
     xp = cp.get_array_module(missing.data)
     axis = missing.get_axis_num("time")
     missing_cumsum = xr.DataArray(
