@@ -18,16 +18,26 @@
 
 from fractions import Fraction
 
+import cupy as cp
 import pytest
 import xarray as xr
 from astropy.time import Time
 
 from katcbf_vlbi_resample.parameters import ResampleParameters
-from katcbf_vlbi_resample.resample import IFFT, ClipTime, Resample, _smear_missing_data
-from katcbf_vlbi_resample.utils import concat_time, divup, roundup
+from katcbf_vlbi_resample.resample import (
+    IFFT,
+    ClipTime,
+    Resample,
+    _hilbert_coeff_win,
+    _smear_missing_data,
+    _split_sidebands,
+)
+from katcbf_vlbi_resample.utils import as_cupy, concat_time, divup, roundup
 
 from . import SimpleStream, complex_random
 
+FIR_TAPS = 7201
+HILBERT_TAPS = 201
 TIME_SIZE = 54321
 TIME_BIAS = 12345
 
@@ -74,6 +84,46 @@ def test_smear_missing_data_invalid_width(xp, filter_width: int) -> None:
     missing = xr.DataArray(xp.zeros(5, dtype=bool), dims=("time",))
     with pytest.raises(ValueError):
         _smear_missing_data(missing, filter_width=filter_width)
+
+
+@pytest.mark.parametrize("nan_time_index", [0, TIME_SIZE // 2, TIME_SIZE - 1])
+def test_split_sidebands_nan_handling(xp, nan_time_index: int) -> None:
+    """Confirm output windows containing a missing sample should be NaN."""
+    # NOTE: The input data is one-dimensional as _split_sidebands operates
+    # in the time dimension. Multidimensional data is verified in other tests.
+    rng = xp.random.default_rng(seed=1)
+    data = xr.DataArray(
+        complex_random(lambda: rng.uniform(-1.0, 1.0, TIME_SIZE).astype(xp.float32)),
+        dims=("time"),
+        attrs={"time_bias": TIME_BIAS},
+    )
+
+    coeff = _hilbert_coeff_win(HILBERT_TAPS)
+    if xp is cp:
+        coeff = as_cupy(coeff, blocking=True)
+    reference = _split_sidebands(data, coeff)
+
+    # Arbitrarily set a single sample to NaN
+    data_with_nan = data.copy()
+    data_with_nan.data[nan_time_index] = xp.nan + 1j * xp.nan
+    actual = _split_sidebands(data_with_nan, coeff)
+
+    # Manually calculate affected data and apply to
+    trim = HILBERT_TAPS // 2
+    out_time = TIME_SIZE - (HILBERT_TAPS - 1)
+    assert actual.dims == ("sideband", "time")
+    assert list(actual.coords["sideband"].values) == ["lsb", "usb"]
+    assert actual.attrs["time_bias"] == TIME_BIAS + trim
+
+    expected_nan = xp.zeros((out_time,), dtype=bool)
+    # NOTE: Clamp start and stop indices to account for arbitrary `nan_time_index`.
+    # This is due to :func:`scipy.signal.convolve` being called with `mode="valid"`.
+    start = max(0, nan_time_index - HILBERT_TAPS + 1)
+    stop = min(out_time, nan_time_index + 1)
+    expected_nan[start:stop] = True
+
+    expected = reference.where(~xr.DataArray(expected_nan, dims=("time")))
+    xr.testing.assert_allclose(actual, expected, atol=1e-5)
 
 
 class TestClipTime:
@@ -194,8 +244,8 @@ class TestResample:
     def resample_params(self) -> ResampleParameters:
         """Resampling parameters fixture."""
         return ResampleParameters(
-            fir_taps=7201,
-            hilbert_taps=201,
+            fir_taps=FIR_TAPS,
+            hilbert_taps=HILBERT_TAPS,
             passband=0.95,
         )
 
