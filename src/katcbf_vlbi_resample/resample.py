@@ -192,24 +192,18 @@ def _smear_missing_data(missing: xr.DataArray, filter_width: int) -> xr.DataArra
         raise ValueError("filter_width must be at least 1")
     xp = cp.get_array_module(missing.data)
     axis = missing.get_axis_num("time")
-    missing_cumsum = xp.cumulative_sum(
-        missing.data,
-        axis=axis,
-        dtype=xp.uint16,  # This should be sufficient for any reasonable filter width
-        include_initial=True,
+    missing_cumsum = xr.DataArray(
+        xp.cumulative_sum(
+            missing.data,
+            axis=axis,
+            dtype=xp.uint16,  # This should be sufficient for any reasonable filter width
+            include_initial=True,
+        ),
+        dims=missing.dims,
     )
-
-    # NOTE: We cannot assume axis ordering or number of dimensions.
-    # Explicitly slice along to the time axis of `missing_cumsum`.
-    window_start: list[slice] = [np.s_[:]] * missing.ndim
-    window_end: list[slice] = [np.s_[:]] * missing.ndim
-
-    window_start[axis] = np.s_[filter_width:]
-    window_end[axis] = np.s_[:-filter_width]
-
-    missing_h = missing_cumsum[tuple(window_start)] != missing_cumsum[tuple(window_end)]
-
-    return xr.DataArray(missing_h, dims=missing.dims)
+    window_start = np.s_[filter_width:]
+    window_end = np.s_[:-filter_width]
+    return missing_cumsum.isel(time=window_start) != missing_cumsum.isel(time=window_end)
 
 
 def _split_sidebands(data: xr.DataArray, coeff: xr.DataArray) -> xr.DataArray:
