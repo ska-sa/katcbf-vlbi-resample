@@ -37,10 +37,8 @@ from .utils import as_cupy, stream_future
 # would break these tests; in that case, just skip them.
 if hasattr(cp, "__version__") and isinstance(cp.__version__, str):
     _cupy_version = packaging.version.Version(cp.__version__)
-    if _cupy_version < packaging.version.Version("13.4"):
-        raise ImportError("cupy >= 13.4 is required", name="cupy")
-    if _cupy_version == packaging.version.Version("13.5.1"):
-        raise ImportError("cupy 13.5.1 is not supported due to a bug", name="cupy")
+    if _cupy_version < packaging.version.Version("14.2"):
+        raise ImportError("cupy >= 14.2 is required", name="cupy")
 
 
 class AsCupy(ChunkwiseStream[xr.DataArray, xr.DataArray]):

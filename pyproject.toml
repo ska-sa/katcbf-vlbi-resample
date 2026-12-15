@@ -26,7 +26,7 @@ description = "Proof-of-concept of resampling tied-array-channelised-voltages fo
 requires-python = ">=3.12"
 dependencies = [
     "astropy",
-    "numpy",
+    "numpy>=2.1",
     "packaging",
     "scipy",
     "xarray>=2025.11.0",  # Changes keep_attrs default
@@ -67,10 +67,10 @@ doc = [
     "sphinx-rtd-theme",
 ]
 cuda12x = [
-    "cupy-cuda12x"
+    "cupy-cuda12x>=14.2"
 ]
 cuda13x = [
-    "cupy-cuda13x"
+    "cupy-cuda13x>=14.2"
 ]
 
 [project.scripts]
