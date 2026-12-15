@@ -328,7 +328,7 @@ class TestResample:
         n, d = orig_resample.ratio.as_integer_ratio()
         # Polyphase upfirdn pads the FIR to a multiple of `n`, so use its
         # effective length when finding the last output touched by the NaN.
-        # See :func:`scipy.signal.upfirdn` for details.
+        # See https://github.com/scipy/scipy/blob/baf5ffb143ec1b44d3ac6c5ea319bcbaafc62bda/scipy/signal/_upfirdn.py#L47
         padded_fir_taps = roundup(resample_params.fir_taps, n)
 
         # :func:`katcbf_vlbi_resample.utils.time_align` removes this many leading
