@@ -94,7 +94,7 @@ def test_split_sidebands_nan_handling(xp, nan_time_index: int) -> None:
     rng = xp.random.default_rng(seed=1)
     data = xr.DataArray(
         complex_random(lambda: rng.uniform(-1.0, 1.0, TIME_SIZE).astype(xp.float32)),
-        dims=("time"),
+        dims=("time",),
         attrs={"time_bias": TIME_BIAS},
     )
 
@@ -103,12 +103,11 @@ def test_split_sidebands_nan_handling(xp, nan_time_index: int) -> None:
         coeff = as_cupy(coeff, blocking=True)
     reference = _split_sidebands(data, coeff)
 
-    # Arbitrarily set a single sample to NaN
     data_with_nan = data.copy()
     data_with_nan.data[nan_time_index] = xp.nan + 1j * xp.nan
     actual = _split_sidebands(data_with_nan, coeff)
 
-    # Manually calculate affected data and apply to
+    # Manually calculate affected data and update `reference` data
     trim = HILBERT_TAPS // 2
     out_time = TIME_SIZE - (HILBERT_TAPS - 1)
     assert actual.dims == ("sideband", "time")
@@ -122,7 +121,7 @@ def test_split_sidebands_nan_handling(xp, nan_time_index: int) -> None:
     stop = min(out_time, nan_time_index + 1)
     expected_nan[start:stop] = True
 
-    expected = reference.where(~xr.DataArray(expected_nan, dims=("time")))
+    expected = reference.where(~xr.DataArray(expected_nan, dims=("time",)))
     xr.testing.assert_allclose(actual, expected, atol=1e-5)
 
 
@@ -329,6 +328,7 @@ class TestResample:
         n, d = orig_resample.ratio.as_integer_ratio()
         # Polyphase upfirdn pads the FIR to a multiple of `n`, so use its
         # effective length when finding the last output touched by the NaN.
+        # See :func:`scipy.signal.upfirdn` for details.
         padded_fir_taps = roundup(resample_params.fir_taps, n)
 
         # :func:`katcbf_vlbi_resample.utils.time_align` removes this many leading
